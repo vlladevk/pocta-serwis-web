@@ -1,0 +1,12 @@
+services:
+  web-client:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    container_name: pocta-web-client-gen
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: npm run dev
