@@ -1,17 +1,17 @@
 import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+// @ts-expect-error no types for eslint-config-next
 import next from 'eslint-config-next';
 import prettier from 'eslint-plugin-prettier';
 
 export default tseslint.config(
-  // глобальные игноры
   {
     ignores: ['**/node_modules/**', '.next/**', 'out/**', 'build/**', 'dist/**', '**/*.md'],
   },
-  js.configs.recommended, // базовые JS-правила
-  ...tseslint.configs.recommended, // TS-правила
-  ...next, // набор от Next.js
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  ...next,
   {
     files: ['**/*.{js,jsx,ts,tsx}'],
     languageOptions: {
@@ -24,7 +24,7 @@ export default tseslint.config(
     },
     plugins: { prettier },
     rules: {
-      'prettier/prettier': 'warn', // включить Prettier как правило
+      'prettier/prettier': 'off',
       '@typescript-eslint/no-unused-vars': [
         'warn',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
