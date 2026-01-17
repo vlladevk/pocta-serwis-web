@@ -1,25 +1,48 @@
 "use client";
-import { TokenResponse } from "@/type/types";
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import type { TokenResponse } from "@/types/types";
 
 const KEYCLOAK_URL = "http://localhost:9080/realms/pocta-serwis";
 const CLIENT_ID = "pocta-serwis";
-const REDIRECT_URI = "http://localhost:3000";
+const REDIRECT_URI = "http://localhost:8080"; // your frontend origin
 
 type AuthState = {
   token: string | null;
-  login: () => void;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+
+  login: () => Promise<void>;
   logout: () => void;
-  callBackend: (url: string) => Promise<string>;
+
+  /** Returns a valid access token (refreshes if needed) */
+  getToken: () => Promise<string | null>;
+
+  /** Legacy helper (optional) */
+  callBackend: (url: string, init?: RequestInit) => Promise<string>;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
 
+function decodeJwtPayload(token: string): any {
+  // NOTE: This is minimal and not validating signatures; it is only for exp.
+  const base64Url = token.split(".")[1];
+  const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+  const json = decodeURIComponent(
+    atob(base64)
+      .split("")
+      .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+      .join("")
+  );
+  return JSON.parse(json);
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const logout = useCallback(() => {
+  const clearSession = useCallback(() => {
     setToken(null);
     setRefreshToken(null);
 
@@ -43,35 +66,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshAccessToken = useCallback(async () => {
-    if (!refreshToken) {
-      logout();
-      return;
+    const rTok = sessionStorage.getItem("refresh_token") ?? refreshToken;
+    if (!rTok) {
+      clearSession();
+      return null;
     }
 
-    try {
-      const body = new URLSearchParams({
-        grant_type: "refresh_token",
-        client_id: CLIENT_ID,
-        refresh_token: refreshToken,
-      });
+    const body = new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: CLIENT_ID,
+      refresh_token: rTok,
+    });
 
-      const r = await fetch(`${KEYCLOAK_URL}/protocol/openid-connect/token`, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body,
-      });
+    const r = await fetch(`${KEYCLOAK_URL}/protocol/openid-connect/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
 
-      const data = await r.json();
-      if (!r.ok) {
-        logout();
-        return;
-      }
-
-      applyTokenResponse(data);
-    } catch {
-      logout();
+    const data = await r.json().catch(() => null);
+    if (!r.ok || !data?.access_token) {
+      clearSession();
+      return null;
     }
-  }, [refreshToken, logout, applyTokenResponse]);
+
+    applyTokenResponse(data);
+    return data.access_token as string;
+  }, [applyTokenResponse, clearSession, refreshToken]);
 
   const exchangeCode = useCallback(
     async (code: string, verifier: string) => {
@@ -90,38 +111,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
 
       const data = await r.json();
-      if (!r.ok) {
-        throw new Error("PKCE code exchange failed");
-      }
+      if (!r.ok) throw new Error("PKCE code exchange failed");
+
       sessionStorage.removeItem("pkce_verifier");
       sessionStorage.removeItem("pkce_challenge");
       applyTokenResponse(data);
     },
     [applyTokenResponse]
   );
-  const ensureFreshToken = useCallback(async () => {
-    if (!token) return null;
 
-    const payload = JSON.parse(atob(token.split(".")[1]));
-    const expMs = payload.exp * 1000;
+  const ensureFreshToken = useCallback(async () => {
+    const t = sessionStorage.getItem("access_token") ?? token;
+    if (!t) return null;
+
+    let payload: any;
+    try {
+      payload = decodeJwtPayload(t);
+    } catch {
+      // Token is malformed, force refresh
+      return refreshAccessToken();
+    }
+
+    const expMs = Number(payload?.exp) * 1000;
     const now = Date.now();
 
-    if (expMs < now) {
-      await refreshAccessToken();
-      return sessionStorage.getItem("access_token");
+    // If expired or expiring soon, refresh.
+    if (!expMs || expMs <= now + 15000) {
+      return refreshAccessToken();
     }
 
-    if (expMs - now < 15000) {
-      await refreshAccessToken();
-      return sessionStorage.getItem("access_token");
-    }
+    return t;
+  }, [refreshAccessToken, token]);
 
-    return token;
-  }, [token, refreshAccessToken]);
+  const getToken = useCallback(async () => {
+    return ensureFreshToken();
+  }, [ensureFreshToken]);
 
   const generatePkce = useCallback(async () => {
     const a = new Uint8Array(32);
     crypto.getRandomValues(a);
+
     const v = btoa(String.fromCharCode(...a))
       .replace(/\+/g, "-")
       .replace(/\//g, "_")
@@ -152,77 +181,94 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.location.href = url;
   }, [generatePkce]);
 
+  const logout = useCallback(() => {
+    // Clear local session first.
+    clearSession();
+
+    // Redirect to Keycloak end-session.
+    // post_logout_redirect_uri must be allowed in Keycloak client config.
+    const url =
+      `${KEYCLOAK_URL}/protocol/openid-connect/logout` +
+      `?client_id=${CLIENT_ID}` +
+      `&post_logout_redirect_uri=${encodeURIComponent(REDIRECT_URI)}`;
+
+    window.location.href = url;
+  }, [clearSession]);
+
   const callBackend = useCallback(
-    async (url: string) => {
+    async (url: string, init?: RequestInit) => {
+      let t = await ensureFreshToken();
+      if (!t) throw new Error("No token");
 
-      let tokenToUse = await ensureFreshToken();
-      if (!tokenToUse) throw new Error("Нет токена");
+      let res = await fetch(url, {
+        ...(init ?? {}),
+        headers: {
+          ...(init?.headers ?? {}),
+          Authorization: `Bearer ${t}`,
+        },
+      });
 
+      if (res.status !== 401) return res.text();
 
-      let res;
-      try {
-        res = await fetch(url, {
-          headers: { Authorization: `Bearer ${tokenToUse}` },
-        });
-      } catch {
-        throw new Error("Network error");
-      }
-      if (res.status !== 401) {
-        return res.text();
-      }
+      t = await refreshAccessToken();
+      if (!t) throw new Error("Unauthorized (refresh failed)");
 
-      await refreshAccessToken();
+      res = await fetch(url, {
+        ...(init ?? {}),
+        headers: {
+          ...(init?.headers ?? {}),
+          Authorization: `Bearer ${t}`,
+        },
+      });
 
-      tokenToUse = sessionStorage.getItem("access_token");
-      if (!tokenToUse) throw new Error("Token lost after refresh");
-      try {
-        res = await fetch(url, {
-          headers: { Authorization: `Bearer ${tokenToUse}` },
-        });
-      } catch {
-        throw new Error("Network error after refresh");
-      }
-
-      if (res.ok) {
-        return res.text();
-      }
-      throw new Error("Unauthorized after refresh attempt");
+      if (!res.ok) throw new Error("Unauthorized after refresh attempt");
+      return res.text();
     },
     [ensureFreshToken, refreshAccessToken]
   );
 
   useEffect(() => {
     const init = async () => {
-      const storedToken = sessionStorage.getItem("access_token");
-      const storedRefresh = sessionStorage.getItem("refresh_token");
+      try {
+        const storedToken = sessionStorage.getItem("access_token");
+        const storedRefresh = sessionStorage.getItem("refresh_token");
 
-      if (storedToken) setToken(storedToken);
-      if (storedRefresh) setRefreshToken(storedRefresh);
+        if (storedToken) setToken(storedToken);
+        if (storedRefresh) setRefreshToken(storedRefresh);
 
-      const url = new URL(window.location.href);
-      const code = url.searchParams.get("code");
-      const verifier = sessionStorage.getItem("pkce_verifier");
+        const url = new URL(window.location.href);
+        const code = url.searchParams.get("code");
+        const verifier = sessionStorage.getItem("pkce_verifier");
 
-      if (code && verifier) {
-        await exchangeCode(code, verifier);
-        window.history.replaceState({}, document.title, "/");
+        if (code && verifier) {
+          await exchangeCode(code, verifier);
+          window.history.replaceState({}, document.title, "/mail");
+        }
+      } finally {
+        setIsLoading(false);
       }
     };
 
     void init();
   }, [exchangeCode]);
 
-  return (
-    <AuthContext.Provider value={{ token, login, logout, callBackend }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  const value = useMemo<AuthState>(() => {
+    return {
+      token,
+      isAuthenticated: !!token,
+      isLoading,
+      login,
+      logout,
+      getToken,
+      callBackend,
+    };
+  }, [token, isLoading, login, logout, getToken, callBackend]);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
   const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error("useAuth must be used inside AuthProvider");
-  }
+  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
   return ctx;
 }
