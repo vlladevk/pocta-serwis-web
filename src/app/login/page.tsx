@@ -1,21 +1,20 @@
 "use client";
-
 import { useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 
 export default function LoginPage() {
-  const { isAuthenticated, login } = useAuth();
+  const { isAuthenticated, isLoading, login } = useAuth();
 
   useEffect(() => {
-    if (isAuthenticated) window.location.href = "/mail";
-  }, [isAuthenticated]);
+    if (isLoading) return;
+    if (!isAuthenticated) {
+      void login();
+    }
+  }, [isAuthenticated, isLoading, login]);
 
   return (
     <main style={{ padding: 24 }}>
-      <h1>Login</h1>
-      <button onClick={() => login()} type="button">
-        Sign in with Keycloak
-      </button>
+      Redirecting to Keycloak…
     </main>
   );
 }

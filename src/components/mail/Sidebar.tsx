@@ -15,7 +15,7 @@ type Props = {
 export function Sidebar({ items, activeId, onSelect }: Props) {
   return (
     <div className={styles.root}>
-      <div className={styles.sectionTitle}>Mailboxes</div>
+      <div className={styles.sectionTitle}>Menu</div>
 
       <nav className={styles.nav}>
         {items.map((it) => {

@@ -9,6 +9,9 @@
 
 .left {
   min-width: 220px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .center {
@@ -27,4 +30,49 @@
 .brand {
   font-weight: 800;
   letter-spacing: 0.2px;
+}
+
+.mailboxes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.mailboxBtn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+
+.mailboxBtn:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.mailboxBtnActive {
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.mailboxLabel {
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.mailboxBadge {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
 }

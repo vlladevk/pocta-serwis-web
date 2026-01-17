@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { MailShell } from "@/components/mail/MailShell";
 import { TopBar } from "@/components/mail/TopBar";
 import { Sidebar } from "@/components/mail/Sidebar";
@@ -11,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/context/AuthContext";
 import { useBackendApi } from "@/hooks/useBackendApi";
 import type { MailboxType, MessageResponse } from "@/types/mail";
+import { downloadPresignedFile } from "@/api/downloadAttachment";
 
 function toListModel(m: MessageResponse): MailListItemModel {
   return {
@@ -27,6 +29,7 @@ function toListModel(m: MessageResponse): MailListItemModel {
 
 export default function MailPage() {
   const api = useBackendApi();
+  const router = useRouter();
   const { logout, user } = useAuth();
 
   const [mailbox, setMailbox] = useState<MailboxType>("INBOX");
@@ -43,6 +46,22 @@ export default function MailPage() {
     [items, selectedId]
   );
 
+  function replyToSelected() {
+    if (!selected) return;
+
+    // Store full message locally so Compose can attach it as a file without adding a new backend endpoint.
+    try {
+      sessionStorage.setItem("pocta.reply.source", JSON.stringify(selected));
+    } catch {
+      // ignore
+    }
+
+    const to = encodeURIComponent(selected.senderEmail);
+    const title = encodeURIComponent("Re: " + (selected.title ?? ""));
+    const replyTo = encodeURIComponent(String(selected.messageId));
+    router.push(`/mail/compose?to=${to}&title=${title}&replyTo=${replyTo}`);
+  }
+
   async function loadUnreadCount() {
     const res = await api.mailbox.getUnreadCount();
     setUnreadCount(res.unreadCount ?? 0);
@@ -52,7 +71,10 @@ export default function MailPage() {
     const res = await api.mailbox.getMessages({ mailbox, page, size, direction });
     setItems(res.items);
     // auto-select first item
-    if (res.items.length && (selectedId === null || !res.items.some((x) => x.messageId === selectedId))) {
+    if (
+      res.items.length &&
+      (selectedId === null || !res.items.some((x) => x.messageId === selectedId))
+    ) {
       setSelectedId(res.items[0].messageId);
     }
   }
@@ -75,7 +97,9 @@ export default function MailPage() {
       .markAsRead({ messageId: selected.messageId })
       .then(() => {
         setItems((prev) =>
-          prev.map((m) => (m.messageId === selected.messageId ? { ...m, recipientStatus: "READ" } : m))
+          prev.map((m) =>
+            m.messageId === selected.messageId ? { ...m, recipientStatus: "READ" } : m
+          )
         );
         loadUnreadCount();
       })
@@ -87,11 +111,14 @@ export default function MailPage() {
     <MailShell
       topbar={
         <TopBar
+          activeMailboxId={mailbox}
+          onMailboxChange={(id) => {
+            const mb = id as MailboxType;
+            setMailbox(mb);
+            setPage(0);
+          }}
           right={
             <>
-              <a href="/mail/compose" style={{ textDecoration: "none" }}>
-                <Button variant="primary">Compose</Button>
-              </a>
               <Button onClick={() => logout()} type="button">
                 Logout
               </Button>
@@ -101,7 +128,13 @@ export default function MailPage() {
             // Client-side filter example (optional)
             if (!q) return loadPage();
             const qq = q.toLowerCase();
-            setItems((prev) => prev.filter((m) => (m.title ?? "").toLowerCase().includes(qq) || (m.content ?? "").toLowerCase().includes(qq)));
+            setItems((prev) =>
+              prev.filter(
+                (m) =>
+                  (m.title ?? "").toLowerCase().includes(qq) ||
+                  (m.content ?? "").toLowerCase().includes(qq)
+              )
+            );
           }}
         />
       }
@@ -128,6 +161,16 @@ export default function MailPage() {
       }
       reading={
         <ReadingPanel
+          messageId={selected?.messageId}
+          slotCount={selected?.slotCount ?? 0}
+          onDownloadAttachment={async (slotNo) => {
+            if (!selected) return;
+            const res = await api.attachments.getDownloadUrl(selected.messageId, slotNo);
+
+            // Use a predictable name; extension will be inferred from Content-Type
+            const baseName = `message-${selected.messageId}-attachment-${slotNo + 1}`;
+            await downloadPresignedFile(res.downloadUrl, baseName);
+          }}
           title={selected?.title}
           from={selected?.senderEmail}
           to={selected?.recipients}
@@ -139,12 +182,9 @@ export default function MailPage() {
                 <Button>New</Button>
               </a>
               {selected && mailbox === "INBOX" && (
-                <a
-                  href={`/mail/compose?to=${encodeURIComponent(selected.senderEmail)}&title=${encodeURIComponent("Re: " + (selected.title ?? ""))}`}
-                  style={{ textDecoration: "none" }}
-                >
-                  <Button variant="primary">Reply</Button>
-                </a>
+                <Button variant="primary" type="button" onClick={replyToSelected}>
+                  Reply
+                </Button>
               )}
             </>
           }
