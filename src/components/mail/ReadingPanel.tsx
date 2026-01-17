@@ -7,10 +7,24 @@ type Props = {
   sentAt?: string;
   tags?: string[];
   content?: string;
+  messageId?: number;
+  slotCount?: number;
+  onDownloadAttachment?: (slotNo: number) => void;
   actions?: React.ReactNode; // buttons like Reply/Forward
 };
 
-export function ReadingPanel({ title, from, to, sentAt, tags, content, actions }: Props) {
+export function ReadingPanel({
+  title,
+  from,
+  to,
+  sentAt,
+  tags,
+  content,
+  messageId,
+  slotCount,
+  onDownloadAttachment,
+  actions,
+}: Props) {
   return (
     <div className={styles.root}>
       <div className={styles.header}>
@@ -47,6 +61,24 @@ export function ReadingPanel({ title, from, to, sentAt, tags, content, actions }
                 {t}
               </span>
             ))}
+          </div>
+        )}
+
+        {!!messageId && !!slotCount && slotCount > 0 && (
+          <div className={styles.attachments}>
+            <div className={styles.attachmentsTitle}>Attachments</div>
+            <div className={styles.attachmentsList}>
+              {Array.from({ length: slotCount }).map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className={styles.attachmentBtn}
+                  onClick={() => onDownloadAttachment?.(i)}
+                >
+                  📎 Attachment {i + 1}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>

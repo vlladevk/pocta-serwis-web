@@ -3,9 +3,10 @@
 
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { MessageDraftCreateRequest, DraftAttachmentUploadResponse } from "@/types/mail";
 import { useBackendApi } from "@/hooks/useBackendApi";
+import { uploadFileToPresignedUrl } from "@/api/presignedUpload";
 
 export interface DraftEditorState {
   recipients: string[];
@@ -18,42 +19,47 @@ export interface DraftEditorState {
 export function useDraftEditor(initial?: Partial<Pick<DraftEditorState, "recipients" | "title" | "content">>) {
   const api = useBackendApi();
 
+  const recipientsRef = useRef<string[]>(initial?.recipients ?? []);
+  const titleRef = useRef<string>(initial?.title ?? "");
+  const contentRef = useRef<string>(initial?.content ?? "");
+
   const [state, setState] = useState<DraftEditorState>({
-    recipients: initial?.recipients ?? [],
-    title: initial?.title ?? "",
-    content: initial?.content ?? "",
+    recipients: recipientsRef.current,
+    title: titleRef.current,
+    content: contentRef.current,
     draftId: null,
     attachments: {},
   });
 
   const setRecipients = useCallback((recipients: string[]) => {
+    recipientsRef.current = recipients;
     setState((s) => ({ ...s, recipients }));
   }, []);
 
   const setTitle = useCallback((title: string) => {
+    titleRef.current = title;
     setState((s) => ({ ...s, title }));
   }, []);
 
   const setContent = useCallback((content: string) => {
+    contentRef.current = content;
     setState((s) => ({ ...s, content }));
   }, []);
 
-  /**
-   * Creates draft on backend using current editor state.
-   */
   const ensureDraft = useCallback(async () => {
     if (state.draftId) return state.draftId;
 
     const payload: MessageDraftCreateRequest = {
-      recipientEmails: state.recipients,
-      title: state.title || undefined,
-      content: state.content || undefined,
+      recipientEmails: recipientsRef.current,
+      title: titleRef.current || undefined,
+      content: contentRef.current || undefined,
     };
 
     const res = await api.drafts.createDraft(payload);
     setState((s) => ({ ...s, draftId: res.draftId }));
     return res.draftId;
-  }, [api.drafts, state.content, state.draftId, state.recipients, state.title]);
+  }, [api.drafts, state.draftId]);
+
 
   /**
    * Uploads file to a specific slot:
@@ -66,7 +72,7 @@ export function useDraftEditor(initial?: Partial<Pick<DraftEditorState, "recipie
     async (slotNo: number, file: File): Promise<DraftAttachmentUploadResponse> => {
       const draftId = await ensureDraft();
       const upload = await api.drafts.initAttachmentUpload(draftId, slotNo);
-      await api.drafts.uploadToPresignedUrl(upload.uploadUrl, file);
+      await uploadFileToPresignedUrl(upload.uploadUrl, file);
 
       setState((s) => ({
         ...s,

@@ -30,7 +30,13 @@ export function MailList({ items, selectedId, onSelect }: Props) {
             <button
               key={m.messageId}
               type="button"
-              className={`${styles.row} ${selected ? styles.selected : ""}`}
+              className={[
+                styles.row,
+                selected ? styles.selected : "",
+                m.unread ? styles.unreadRow : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
               onClick={() => onSelect(m.messageId)}
             >
               <div className={styles.rowTop}>

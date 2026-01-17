@@ -1,28 +1,27 @@
 .base {
-  height: 36px;
-  padding: 0 12px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  cursor: pointer;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.base:hover {
-  background: rgba(28,25,23,.04);
-}
-
-.primary {
-  border-color: rgba(249,115,22,.35);
-  background: var(--accent);
-  color: #fff;
-}
-
-.primary:hover {
-  background: var(--accent-hover);
+  border-radius: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border, #e5e7eb);
+  background: transparent;
+  color: var(--text, #111827);
 }
 
 .ghost {
-  background: var(--surface);
+  background: var(--surface, #ffffff);
+  border-color: var(--border, #e5e7eb);
+  color: var(--text, #111827);
+}
+
+.ghost:hover {
+  background: #f3f4f6;
+}
+
+.primary {
+  background: #111827;
+  border-color: #111827;
+  color: #ffffff;
+}
+
+.primary:hover {
+  background: #0b1220;
 }

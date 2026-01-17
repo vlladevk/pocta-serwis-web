@@ -1,16 +1,17 @@
 .root {
   height: 100%;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: auto 1fr;
 }
 
 .header {
   padding: 16px 18px;
-  border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  z-index: 5;
+  border-bottom: 1px solid var(--border, #e5e7eb);
+}
+
+.body {
+  padding: 18px;
+  overflow: auto;
 }
 
 .headerTop {
@@ -75,9 +76,38 @@
   color: var(--text);
 }
 
-.body {
-  padding: 18px;
-  overflow: auto;
+.attachments {
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.attachmentsTitle {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.attachmentsList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.attachmentBtn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.attachmentBtn:hover {
+  background: var(--surface);
 }
 
 .content {
