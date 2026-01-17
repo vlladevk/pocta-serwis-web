@@ -1,0 +1,30 @@
+.root {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  gap: 12px;
+}
+
+.left {
+  min-width: 220px;
+}
+
+.center {
+  flex: 1;
+  max-width: 620px;
+}
+
+.right {
+  min-width: 220px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand {
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}

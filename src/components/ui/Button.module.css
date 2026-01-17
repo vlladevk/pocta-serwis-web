@@ -1,0 +1,28 @@
+.base {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.base:hover {
+  background: rgba(28,25,23,.04);
+}
+
+.primary {
+  border-color: rgba(249,115,22,.35);
+  background: var(--accent);
+  color: #fff;
+}
+
+.primary:hover {
+  background: var(--accent-hover);
+}
+
+.ghost {
+  background: var(--surface);
+}
