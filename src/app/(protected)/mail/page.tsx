@@ -51,10 +51,21 @@ export default function MailPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const [composer, setComposer] = useState<ComposerState>({ open: false });
+  const [searchQuery, setSearchQuery] = useState("");
 
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (m) =>
+        (m.title ?? "").toLowerCase().includes(q) ||
+        (m.content ?? "").toLowerCase().includes(q) ||
+        (m.senderEmail ?? "").toLowerCase().includes(q)
+    );
+  }, [items, searchQuery]);
   const selected = useMemo(
-    () => items.find((x) => x.messageId === selectedId) ?? null,
-    [items, selectedId]
+    () => filteredItems.find((x) => x.messageId === selectedId) ?? null,
+    [filteredItems, selectedId]
   );
 
   const loadingRef = useRef({ page: false, unread: false });
@@ -87,6 +98,14 @@ export default function MailPage() {
       loadingRef.current.page = false;
     }
   }, [api.mailbox, mailbox, page, size, direction]);
+  useEffect(() => {
+    setSelectedId((prev) => {
+      if (!filteredItems.length) return null;
+      if (prev === null) return filteredItems[0].messageId;
+      if (!filteredItems.some((x) => x.messageId === prev)) return filteredItems[0].messageId;
+      return prev;
+    });
+  }, [filteredItems]);
 
   useEffect(() => {
     void loadUnreadCount();
@@ -143,22 +162,15 @@ export default function MailPage() {
             setMailbox(mb);
             setPage(0);
           }}
+          page={page}
+          onPrevPage={() => setPage((p) => Math.max(0, p - 1))}
+          onNextPage={() => setPage((p) => p + 1)}
           right={
             <Button onClick={() => logout()} type="button">
               Logout
             </Button>
           }
-          onSearch={(q) => {
-            if (!q) return void loadPage();
-            const qq = q.toLowerCase();
-            setItems((prev) =>
-              prev.filter(
-                (m) =>
-                  (m.title ?? "").toLowerCase().includes(qq) ||
-                  (m.content ?? "").toLowerCase().includes(qq)
-              )
-            );
-          }}
+          onSearch={(q) => setSearchQuery(q)}
         />
       }
       sidebar={
@@ -179,7 +191,7 @@ export default function MailPage() {
         <MailList
           selectedId={selectedId}
           onSelect={(id) => setSelectedId(id)}
-          items={items.map(toListModel)}
+          items={filteredItems.map(toListModel)}
         />
       }
       reading={
@@ -217,10 +229,14 @@ export default function MailPage() {
                   New
                 </Button>
                 {selected && mailbox === "INBOX" && (
-                  <Button className="replyBtn" variant="primary" type="button" onClick={replyToSelected}>
-  Reply
-</Button>
-
+                  <Button
+                    className="replyBtn"
+                    variant="primary"
+                    type="button"
+                    onClick={replyToSelected}
+                  >
+                    Reply
+                  </Button>
                 )}
               </>
             }
@@ -233,7 +249,10 @@ export default function MailPage() {
 }
 
 function buildEmlFromMessage(
-  m: Pick<MessageResponse, "senderEmail" | "recipients" | "title" | "content" | "sentAt" | "messageId">
+  m: Pick<
+    MessageResponse,
+    "senderEmail" | "recipients" | "title" | "content" | "sentAt" | "messageId"
+  >
 ) {
   const lines: string[] = [];
   lines.push(`From: ${m.senderEmail}`);
@@ -373,56 +392,61 @@ function InlineComposer(props: {
   }
 
   async function onSend() {
-  if (isSending) return;
-  setIsSending(true);
+    if (isSending) return;
+    setIsSending(true);
 
-  try {
-    // Build a stable map: slotNo -> File
-    const filesToSend: Record<number, File> = {};
+    try {
+      // Build a stable map: slotNo -> File
+      const filesToSend: Record<number, File> = {};
 
-    // Include only PENDING items, in your current logic
-    const pending = attachmentsRef.current
-      .slice()
-      .sort((a, b) => a.slotNo - b.slotNo)
-      .filter((a) => a.status === "PENDING");
+      // Include only PENDING items, in your current logic
+      const pending = attachmentsRef.current
+        .slice()
+        .sort((a, b) => a.slotNo - b.slotNo)
+        .filter((a) => a.status === "PENDING");
 
-    for (const a of pending) {
-      const f = filesBySlotRef.current[a.slotNo];
-      if (f) filesToSend[a.slotNo] = f;
-    }
+      for (const a of pending) {
+        const f = filesBySlotRef.current[a.slotNo];
+        if (f) filesToSend[a.slotNo] = f;
+      }
 
-    // Update UI statuses to UPLOADING before starting
-    if (pending.length) {
+      // Update UI statuses to UPLOADING before starting
+      if (pending.length) {
+        setAttachments((prev) =>
+          prev.map((x) =>
+            x.status === "PENDING" ? { ...x, status: "UPLOADING", error: undefined } : x
+          )
+        );
+      }
+
+      // Single atomic pipeline
+      await draft.sendWithAttachments(filesToSend);
+
+      // Mark all as UPLOADED (optional)
+      if (pending.length) {
+        setAttachments((prev) =>
+          prev.map((x) => (x.status === "UPLOADING" ? { ...x, status: "UPLOADED" } : x))
+        );
+      }
+
+      props.onSent();
+    } catch (e: any) {
+      // Mark uploading as FAILED
       setAttachments((prev) =>
-        prev.map((x) => (x.status === "PENDING" ? { ...x, status: "UPLOADING", error: undefined } : x))
+        prev.map((x) =>
+          x.status === "UPLOADING"
+            ? {
+                ...x,
+                status: "FAILED",
+                error: typeof e?.message === "string" ? e.message : "Send failed",
+              }
+            : x
+        )
       );
+    } finally {
+      setIsSending(false);
     }
-
-    // Single atomic pipeline
-    await draft.sendWithAttachments(filesToSend);
-
-    // Mark all as UPLOADED (optional)
-    if (pending.length) {
-      setAttachments((prev) =>
-        prev.map((x) => (x.status === "UPLOADING" ? { ...x, status: "UPLOADED" } : x))
-      );
-    }
-
-    props.onSent();
-  } catch (e: any) {
-    // Mark uploading as FAILED
-    setAttachments((prev) =>
-      prev.map((x) =>
-        x.status === "UPLOADING"
-          ? { ...x, status: "FAILED", error: typeof e?.message === "string" ? e.message : "Send failed" }
-          : x
-      )
-    );
-  } finally {
-    setIsSending(false);
   }
-}
-
 
   const hasFailedUploads = attachments.some((a) => a.status === "FAILED");
   const hasUploading = attachments.some((a) => a.status === "UPLOADING");

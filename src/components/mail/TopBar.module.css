@@ -1,78 +1,42 @@
 .root {
-  height: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
   gap: 12px;
+  padding: 10px 12px;
 }
 
 .left {
-  min-width: 220px;
   display: flex;
   align-items: center;
-  gap: 14px;
-}
-
-.center {
-  flex: 1;
-  max-width: 620px;
-}
-
-.right {
-  min-width: 220px;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 10px;
+  gap: 12px;
+  min-width: 0;
 }
 
 .brand {
   font-weight: 800;
-  letter-spacing: 0.2px;
 }
 
-.mailboxes {
+.pager {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface-2);
+  gap: 10px;
 }
 
-.mailboxBtn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  padding: 6px 10px;
-  border-radius: 999px;
-  display: inline-flex;
+.pageNumber {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.right {
+  display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--text);
+  gap: 10px;
 }
 
-.mailboxBtn:hover {
-  background: rgba(0, 0, 0, 0.04);
-}
-
-.mailboxBtnActive {
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-}
-
-.mailboxLabel {
-  font-weight: 700;
-  font-size: 13px;
-}
-
-.mailboxBadge {
-  font-size: 12px;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.08);
+.search {
+  height: 34px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  padding: 0 10px;
 }
