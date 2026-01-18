@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MailShell } from "@/components/mail/MailShell";
 import { TopBar } from "@/components/mail/TopBar";
 import { Sidebar } from "@/components/mail/Sidebar";
@@ -13,6 +12,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useBackendApi } from "@/hooks/useBackendApi";
 import type { MailboxType, MessageResponse } from "@/types/mail";
 import { downloadPresignedFile } from "@/api/downloadAttachment";
+import { useDraftEditor } from "@/hooks/useDraftEditor";
 
 function toListModel(m: MessageResponse): MailListItemModel {
   return {
@@ -27,13 +27,22 @@ function toListModel(m: MessageResponse): MailListItemModel {
   };
 }
 
+type ComposerState =
+  | { open: false }
+  | {
+      open: true;
+      mode: "NEW" | "REPLY";
+      to?: string;
+      title?: string;
+      replySource?: MessageResponse;
+    };
+
 export default function MailPage() {
   const api = useBackendApi();
-  const router = useRouter();
-  const { logout, user } = useAuth();
+  const { logout } = useAuth();
 
   const [mailbox, setMailbox] = useState<MailboxType>("INBOX");
-  const [direction, setDirection] = useState<"DESC" | "ASC">("DESC");
+  const [direction] = useState<"DESC" | "ASC">("DESC");
   const [page, setPage] = useState(0);
   const size = 20;
 
@@ -41,54 +50,58 @@ export default function MailPage() {
   const [items, setItems] = useState<MessageResponse[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
+  const [composer, setComposer] = useState<ComposerState>({ open: false });
+
   const selected = useMemo(
     () => items.find((x) => x.messageId === selectedId) ?? null,
     [items, selectedId]
   );
 
-  function replyToSelected() {
-    if (!selected) return;
+  const loadingRef = useRef({ page: false, unread: false });
 
-    // Store full message locally so Compose can attach it as a file without adding a new backend endpoint.
+  const loadUnreadCount = useCallback(async () => {
+    if (loadingRef.current.unread) return;
+    loadingRef.current.unread = true;
     try {
-      sessionStorage.setItem("pocta.reply.source", JSON.stringify(selected));
-    } catch {
-      // ignore
+      const res = await api.mailbox.getUnreadCount();
+      setUnreadCount(res.unreadCount ?? 0);
+    } finally {
+      loadingRef.current.unread = false;
     }
+  }, [api.mailbox]);
 
-    const to = encodeURIComponent(selected.senderEmail);
-    const title = encodeURIComponent("Re: " + (selected.title ?? ""));
-    const replyTo = encodeURIComponent(String(selected.messageId));
-    router.push(`/mail/compose?to=${to}&title=${title}&replyTo=${replyTo}`);
-  }
+  const loadPage = useCallback(async () => {
+    if (loadingRef.current.page) return;
+    loadingRef.current.page = true;
+    try {
+      const res = await api.mailbox.getMessages({ mailbox, page, size, direction });
+      setItems(res.items);
 
-  async function loadUnreadCount() {
-    const res = await api.mailbox.getUnreadCount();
-    setUnreadCount(res.unreadCount ?? 0);
-  }
-
-  async function loadPage() {
-    const res = await api.mailbox.getMessages({ mailbox, page, size, direction });
-    setItems(res.items);
-    // auto-select first item
-    if (
-      res.items.length &&
-      (selectedId === null || !res.items.some((x) => x.messageId === selectedId))
-    ) {
-      setSelectedId(res.items[0].messageId);
+      setSelectedId((prevSelectedId) => {
+        if (!res.items.length) return null;
+        if (prevSelectedId === null) return res.items[0].messageId;
+        if (!res.items.some((x) => x.messageId === prevSelectedId)) return res.items[0].messageId;
+        return prevSelectedId;
+      });
+    } finally {
+      loadingRef.current.page = false;
     }
-  }
+  }, [api.mailbox, mailbox, page, size, direction]);
 
   useEffect(() => {
-    loadUnreadCount();
-  }, [mailbox]); // refresh when switching
+    void loadUnreadCount();
+    void loadPage();
+  }, [loadUnreadCount, loadPage]);
 
   useEffect(() => {
-    loadPage();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mailbox, page, direction]);
+    const id = window.setInterval(() => {
+      void loadPage();
+      void loadUnreadCount();
+    }, 5000);
 
-  // Mark as read when opened (INBOX only)
+    return () => window.clearInterval(id);
+  }, [loadPage, loadUnreadCount]);
+
   useEffect(() => {
     if (!selected || mailbox !== "INBOX") return;
     if (selected.recipientStatus !== "UNREAD") return;
@@ -101,11 +114,24 @@ export default function MailPage() {
             m.messageId === selected.messageId ? { ...m, recipientStatus: "READ" } : m
           )
         );
-        loadUnreadCount();
+        void loadUnreadCount();
       })
       .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.messageId, mailbox]);
+  }, [api.mailbox, loadUnreadCount, mailbox, selected]);
+
+  const replyToSelected = useCallback(() => {
+    if (!selected) return;
+
+    setComposer({
+      open: true,
+      mode: "REPLY",
+      to: selected.senderEmail,
+      title: "Re: " + (selected.title ?? ""),
+      replySource: selected,
+    });
+  }, [selected]);
+
+  const composerOpen = composer.open ? composer : null;
 
   return (
     <MailShell
@@ -118,15 +144,12 @@ export default function MailPage() {
             setPage(0);
           }}
           right={
-            <>
-              <Button onClick={() => logout()} type="button">
-                Logout
-              </Button>
-            </>
+            <Button onClick={() => logout()} type="button">
+              Logout
+            </Button>
           }
           onSearch={(q) => {
-            // Client-side filter example (optional)
-            if (!q) return loadPage();
+            if (!q) return void loadPage();
             const qq = q.toLowerCase();
             setItems((prev) =>
               prev.filter(
@@ -160,37 +183,373 @@ export default function MailPage() {
         />
       }
       reading={
-        <ReadingPanel
-          messageId={selected?.messageId}
-          slotCount={selected?.slotCount ?? 0}
-          onDownloadAttachment={async (slotNo) => {
-            if (!selected) return;
-            const res = await api.attachments.getDownloadUrl(selected.messageId, slotNo);
-
-            // Use a predictable name; extension will be inferred from Content-Type
-            const baseName = `message-${selected.messageId}-attachment-${slotNo + 1}`;
-            await downloadPresignedFile(res.downloadUrl, baseName);
-          }}
-          title={selected?.title}
-          from={selected?.senderEmail}
-          to={selected?.recipients}
-          sentAt={selected?.sentAt}
-          tags={[]}
-          actions={
-            <>
-              <a href="/mail/compose" style={{ textDecoration: "none" }}>
-                <Button>New</Button>
-              </a>
-              {selected && mailbox === "INBOX" && (
-                <Button variant="primary" type="button" onClick={replyToSelected}>
-                  Reply
+        composerOpen ? (
+          <InlineComposer
+            initialTo={composerOpen.to}
+            initialTitle={composerOpen.title}
+            replySource={composerOpen.replySource}
+            onClose={() => setComposer({ open: false })}
+            onSent={() => {
+              setComposer({ open: false });
+              void loadPage();
+              void loadUnreadCount();
+              setMailbox("INBOX");
+            }}
+          />
+        ) : (
+          <ReadingPanel
+            messageId={selected?.messageId}
+            slotCount={selected?.slotCount ?? 0}
+            onDownloadAttachment={async (slotNo) => {
+              if (!selected) return;
+              const res = await api.attachments.getDownloadUrl(selected.messageId, slotNo);
+              const baseName = `message-${selected.messageId}-attachment-${slotNo + 1}`;
+              await downloadPresignedFile(res.downloadUrl, baseName);
+            }}
+            title={selected?.title}
+            from={selected?.senderEmail}
+            to={selected?.recipients}
+            sentAt={selected?.sentAt}
+            tags={[]}
+            actions={
+              <>
+                <Button type="button" onClick={() => setComposer({ open: true, mode: "NEW" })}>
+                  New
                 </Button>
-              )}
-            </>
-          }
-          content={selected?.content}
-        />
+                {selected && mailbox === "INBOX" && (
+                  <Button className="replyBtn" variant="primary" type="button" onClick={replyToSelected}>
+  Reply
+</Button>
+
+                )}
+              </>
+            }
+            content={selected?.content}
+          />
+        )
       }
     />
+  );
+}
+
+function buildEmlFromMessage(
+  m: Pick<MessageResponse, "senderEmail" | "recipients" | "title" | "content" | "sentAt" | "messageId">
+) {
+  const lines: string[] = [];
+  lines.push(`From: ${m.senderEmail}`);
+  lines.push(`To: ${(m.recipients || []).join(", ")}`);
+  lines.push(`Subject: ${m.title || ""}`);
+  lines.push(`Date: ${new Date(m.sentAt).toUTCString()}`);
+  lines.push("MIME-Version: 1.0");
+  lines.push('Content-Type: text/plain; charset="utf-8"');
+  lines.push("Content-Transfer-Encoding: 8bit");
+  lines.push("");
+  lines.push(m.content || "");
+  lines.push("");
+  return lines.join("\r\n");
+}
+
+type LocalAttachment = {
+  slotNo: number;
+  name: string;
+  size: number;
+  kind: "FILE" | "PREVIOUS_MESSAGE";
+  status: "PENDING" | "UPLOADING" | "UPLOADED" | "FAILED";
+  locked?: boolean;
+  error?: string;
+};
+
+function InlineComposer(props: {
+  initialTo?: string;
+  initialTitle?: string;
+  replySource?: MessageResponse;
+  onClose: () => void;
+  onSent: () => void;
+}) {
+  const draft = useDraftEditor({
+    recipients: props.initialTo ? [props.initialTo] : [],
+    title: props.initialTitle ?? "",
+    content: "",
+  });
+
+  const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
+  const attachmentsRef = useRef<LocalAttachment[]>([]);
+  const filesBySlotRef = useRef<Record<number, File>>({});
+  const [isSending, setIsSending] = useState(false);
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  const nextSlotNo = useMemo(() => {
+    if (!attachments.length) return 0;
+    return Math.max(...attachments.map((a) => a.slotNo)) + 1;
+  }, [attachments]);
+
+  useEffect(() => {
+    filesBySlotRef.current = {};
+    setAttachments([]);
+
+    if (!props.replySource) return;
+
+    const m = props.replySource;
+    const filename = `previous-message-${m.messageId}.eml`;
+    const eml = buildEmlFromMessage(m);
+    const file = new File([eml], filename, { type: "message/rfc822" });
+
+    const slotNo = 0;
+    filesBySlotRef.current[slotNo] = file;
+
+    setAttachments([
+      {
+        slotNo,
+        name: `↩ Previous message (${m.title || "(no subject)"})`,
+        size: file.size,
+        kind: "PREVIOUS_MESSAGE",
+        status: "PENDING",
+        locked: true,
+      },
+    ]);
+  }, [props.replySource]);
+
+  const uploadWithUi = useCallback(
+    async (slotNo: number, file: File) => {
+      setAttachments((prev) =>
+        prev.map((a) => (a.slotNo === slotNo ? { ...a, status: "UPLOADING", error: undefined } : a))
+      );
+      try {
+        await draft.uploadAttachment(slotNo, file);
+        setAttachments((prev) =>
+          prev.map((a) => (a.slotNo === slotNo ? { ...a, status: "UPLOADED" } : a))
+        );
+        delete filesBySlotRef.current[slotNo];
+        return true;
+      } catch (e: any) {
+        setAttachments((prev) =>
+          prev.map((a) =>
+            a.slotNo === slotNo
+              ? {
+                  ...a,
+                  status: "FAILED",
+                  error: typeof e?.message === "string" ? e.message : "Upload failed",
+                }
+              : a
+          )
+        );
+        return false;
+      }
+    },
+    [draft]
+  );
+
+  async function onSelectFiles(files: FileList | null, inputEl?: HTMLInputElement) {
+    try {
+      if (!files?.length) return;
+
+      const list = Array.from(files);
+      const MAX_ATTACHMENTS = 10;
+      const remaining = Math.max(0, MAX_ATTACHMENTS - attachmentsRef.current.length);
+      const safeList = list.slice(0, remaining);
+      if (!safeList.length) return;
+
+      const startSlot = nextSlotNo;
+
+      const locals: LocalAttachment[] = safeList.map((f, idx) => ({
+        slotNo: startSlot + idx,
+        name: f.name,
+        size: f.size,
+        kind: "FILE",
+        status: "PENDING",
+      }));
+
+      for (let i = 0; i < safeList.length; i++) {
+        filesBySlotRef.current[startSlot + i] = safeList[i];
+      }
+
+      setAttachments((prev) => [...prev, ...locals]);
+    } finally {
+      if (inputEl) inputEl.value = "";
+    }
+  }
+
+  async function onSend() {
+  if (isSending) return;
+  setIsSending(true);
+
+  try {
+    // Build a stable map: slotNo -> File
+    const filesToSend: Record<number, File> = {};
+
+    // Include only PENDING items, in your current logic
+    const pending = attachmentsRef.current
+      .slice()
+      .sort((a, b) => a.slotNo - b.slotNo)
+      .filter((a) => a.status === "PENDING");
+
+    for (const a of pending) {
+      const f = filesBySlotRef.current[a.slotNo];
+      if (f) filesToSend[a.slotNo] = f;
+    }
+
+    // Update UI statuses to UPLOADING before starting
+    if (pending.length) {
+      setAttachments((prev) =>
+        prev.map((x) => (x.status === "PENDING" ? { ...x, status: "UPLOADING", error: undefined } : x))
+      );
+    }
+
+    // Single atomic pipeline
+    await draft.sendWithAttachments(filesToSend);
+
+    // Mark all as UPLOADED (optional)
+    if (pending.length) {
+      setAttachments((prev) =>
+        prev.map((x) => (x.status === "UPLOADING" ? { ...x, status: "UPLOADED" } : x))
+      );
+    }
+
+    props.onSent();
+  } catch (e: any) {
+    // Mark uploading as FAILED
+    setAttachments((prev) =>
+      prev.map((x) =>
+        x.status === "UPLOADING"
+          ? { ...x, status: "FAILED", error: typeof e?.message === "string" ? e.message : "Send failed" }
+          : x
+      )
+    );
+  } finally {
+    setIsSending(false);
+  }
+}
+
+
+  const hasFailedUploads = attachments.some((a) => a.status === "FAILED");
+  const hasUploading = attachments.some((a) => a.status === "UPLOADING");
+
+  return (
+    <div style={{ padding: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
+        <div style={{ fontWeight: 800 }}>{props.replySource ? "Reply" : "New message"}</div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <Button type="button" onClick={props.onClose} disabled={isSending}>
+            Close
+          </Button>
+          <Button
+            variant="primary"
+            type="button"
+            onClick={onSend}
+            disabled={isSending || hasUploading || hasFailedUploads}
+          >
+            Send
+          </Button>
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gap: 10 }}>
+        <label>
+          To (comma separated)
+          <input
+            value={draft.state.recipients.join(", ")}
+            disabled={isSending}
+            onChange={(e) =>
+              draft.setRecipients(
+                e.target.value
+                  .split(",")
+                  .map((x) => x.trim())
+                  .filter(Boolean)
+              )
+            }
+            style={{ width: "100%", height: 38, marginTop: 6 }}
+          />
+        </label>
+
+        <label>
+          Title
+          <input
+            value={draft.state.title}
+            disabled={isSending}
+            onChange={(e) => draft.setTitle(e.target.value)}
+            style={{ width: "100%", height: 38, marginTop: 6 }}
+          />
+        </label>
+
+        <label>
+          Attachments
+          <input
+            type="file"
+            multiple
+            disabled={isSending}
+            onChange={(e) => void onSelectFiles(e.target.files, e.target)}
+            style={{ width: "100%", marginTop: 6 }}
+          />
+        </label>
+
+        {!!attachments.length && (
+          <div
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: 12,
+              padding: 12,
+              background: "var(--surface)",
+              display: "grid",
+              gap: 8,
+            }}
+          >
+            {attachments
+              .slice()
+              .sort((a, b) => a.slotNo - b.slotNo)
+              .map((a) => (
+                <div
+                  key={a.slotNo}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                    <span>{a.kind === "PREVIOUS_MESSAGE" ? "↩" : "📎"}</span>
+                    <span
+                      style={{
+                        fontWeight: 700,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {a.name}
+                    </span>
+                    <span style={{ color: "var(--text-2)", fontSize: 13 }}>
+                      {Math.ceil(a.size / 1024)} KB
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <span style={{ color: "var(--text-2)", fontSize: 13 }}>{a.status}</span>
+                    {a.status === "FAILED" && a.error && (
+                      <span style={{ color: "#b91c1c", fontSize: 13 }}>{a.error}</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            <div style={{ color: "var(--text-2)", fontSize: 13, marginTop: 4 }}>
+              Pending attachments will be uploaded on Send.
+            </div>
+          </div>
+        )}
+
+        <label>
+          Content
+          <textarea
+            value={draft.state.content}
+            disabled={isSending}
+            onChange={(e) => draft.setContent(e.target.value)}
+            rows={14}
+            style={{ width: "100%", marginTop: 6 }}
+          />
+        </label>
+      </div>
+    </div>
   );
 }

@@ -10,3 +10,9 @@ body {
   color: var(--text);
   font-family: var(--font);
 }
+@media (max-width: 980px) {
+  .replyBtn {
+    display: none !important;
+  }
+}
+
