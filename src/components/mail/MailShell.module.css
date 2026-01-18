@@ -11,9 +11,22 @@
 
 .main {
   display: grid;
-  grid-template-columns: 240px 380px 1fr; /* sidebar | list | reading */
-  min-height: 0;
+  grid-template-columns: 180px 320px minmax(0, 1fr);
+  height: 100%;
 }
+
+/* hide sidebar → switch to 2 columns */
+@media (max-width: 900px) {
+  .main {
+    grid-template-columns: 320px minmax(0, 1fr);
+  }
+
+  .sidebar {
+    display: none;
+  }
+}
+
+
 
 .sidebar {
   border-right: 1px solid var(--border, #e5e7eb);
@@ -33,4 +46,9 @@
   min-height: 0;
   overflow: auto;
   background: var(--surface, #fff);
+}
+@media (max-width: 900px) {
+  .sidebar {
+    display: none;
+  }
 }
